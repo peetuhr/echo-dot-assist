@@ -1833,6 +1833,19 @@ static int fetch_length(struct media_job *job, int *ms)        /* the whole of u
  * word, "stop", the button) stops the clip there, so the listening after a question starts as the reply ends */
 #define SONOS_FIND_MS  5000             /* Home Assistant's clip shows up on a player this soon after its answer */
 #define SONOS_MAX_MS   (15 * 60 * 1000) /* a reply that long: given up on, the run here ends */
+#define SONOS_NO_MS    (30 * 60 * 1000) /* a player no Sonos took a reply for: asked again after this long */
+/* lock held: whether the player replies go to is a Sonos, as its last reply showed: 1 a Sonos took it, 0 none did
+ * (then no reply waits SONOS_FIND_MS for one, until SONOS_NO_MS later), -1 not known yet.  For sonos_ent only */
+static char sonos_ent[RS_ENTITY_MAX]; static int sonos_is = -1; static long long sonos_is_at;
+static int sonos_known(const char *e)
+{
+    if (strcmp(sonos_ent, e) || (sonos_is == 0 && now_ms() - sonos_is_at > SONOS_NO_MS)) return -1;
+    return sonos_is;
+}
+static void sonos_learn(const char *e, int is)
+{
+    snprintf(sonos_ent, sizeof sonos_ent, "%s", e); sonos_is = is; sonos_is_at = now_ms();
+}
 static int sonos_follow(struct media_job *job, const char *e, const struct sonos_clip *c, int *began, int *ok)
 {
     char where[160]; snprintf(where, sizeof where, "%s (Sonos \"%s\")", e, c->name);
@@ -1871,6 +1884,7 @@ static int player_play(struct media_job *job, int *began, int *ok)
     sonos_start();
     int sonos = sonos_players(0);
     pthread_mutex_lock(&core_lock);
+    if (sonos && sonos_known(e) == 0) sonos = 0;       /* no Sonos took this player's last reply: timed by length */
     int act = actions_state();
     if (act < 0 && !probe_id) actions_probe();
     /* not known yet: the probe's verdict, whatever it takes (PROBE_MS at most): without it, a reply sent where Home
@@ -1898,9 +1912,11 @@ static int player_play(struct media_job *job, int *began, int *ok)
     if (!id) { replyspk_outcome(e, "here", "no Home Assistant link runs this Echo's actions"); return EW_HERE; }
     if (r == 0) { replyspk_outcome(e, "here", err[0] ? err : "Home Assistant refused it"); return EW_HERE; }
     if (sonos) {
-        struct sonos_clip c;
-        if (sonos_find(s0, SONOS_FIND_MS, &c)) return sonos_follow(job, e, &c, began, ok);
-        fprintf(stderr, "reply speaker: no Sonos took %s's reply: timed by its length\n", e);
+        struct sonos_clip c; int found = sonos_find(s0, SONOS_FIND_MS, &c);
+        pthread_mutex_lock(&core_lock); sonos_learn(e, found); pthread_mutex_unlock(&core_lock);
+        if (found) return sonos_follow(job, e, &c, began, ok);
+        /* only the first reply to a player that is no Sonos comes here (sonos_known): later ones are timed at once */
+        fprintf(stderr, "reply speaker: no Sonos took %s's reply: timed by its length from now on\n", e);
         if (whole && fetch_length(job, &len_ms)) len_ms = 0;   /* (late: it may cut the player's own fetch short) */
     }
     int waited = (int)(now_ms() - t0), fd = whole ? 0 : -1;
