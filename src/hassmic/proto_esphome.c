@@ -115,6 +115,7 @@
 #include "plugin_store.h"
 #include "plugmsg.h"
 #include "replyspk.h"
+#include "sonos.h"
 #include "json.h"
 #define MINIMP3_IMPLEMENTATION
 #define MINIMP3_NO_SIMD                 /* plain C: same code on the PC and on the armv7 build */
@@ -1828,6 +1829,31 @@ static int fetch_length(struct media_job *job, int *ms)        /* the whole of u
     return r;
 }
 
+/* A Sonos plays it (sonos.h): this Echo's quiet for exactly as long as the clip plays there, and a cut here (the wake
+ * word, "stop", the button) stops the clip there, so the listening after a question starts as the reply ends */
+#define SONOS_FIND_MS  5000             /* Home Assistant's clip shows up on a player this soon after its answer */
+#define SONOS_MAX_MS   (15 * 60 * 1000) /* a reply that long: given up on, the run here ends */
+static int sonos_follow(struct media_job *job, const char *e, const struct sonos_clip *c, int *began, int *ok)
+{
+    char where[160]; snprintf(where, sizeof where, "%s (Sonos \"%s\")", e, c->name);
+    pthread_mutex_lock(&core_lock); job->elsewhere = 1; job->lead_ms = 0; pthread_mutex_unlock(&core_lock);
+    *ok = 1;
+    if (tts_begin(job, EL_RATE, 1)) { sonos_cancel(c); replyspk_outcome(where, "cut", "let go of here"); return EW_DONE; }
+    *began = 1;
+    long long until = sonos_now() + SONOS_MAX_MS;
+    for (;;) {
+        if (core_tts_flushing() || job_gone(job)) { sonos_cancel(c); replyspk_outcome(where, "cut", "stopped here"); break; }
+        int s = sonos_wait(c, 40);
+        if (s == SONOS_ENDED) { replyspk_outcome(where, "played", ""); break; }
+        if (s == SONOS_FAILED) { replyspk_outcome(where, "played", "the Sonos could not play it"); break; }
+        if (s == SONOS_LOST) { replyspk_outcome(where, "played", "the link to the Sonos went: its end unknown"); break; }
+        if (sonos_now() > until) { replyspk_outcome(where, "played", "still playing after 15 minutes"); break; }
+        /* a few chunks ahead only: the run ends within ~0.1 s of the clip */
+        while (core_tts_queued() < 3 * EL_CHUNK * 2 && !core_tts_flushing() && !job_gone(job)) feed_quiet(job, EL_RATE, 1, 40);
+    }
+    return EW_DONE;
+}
+
 static int player_play(struct media_job *job, int *began, int *ok)
 {
     char e[RS_ENTITY_MAX], why[200], err[200] = ""; int whole = strstr(job->url[1], "/ffmpeg_proxy/") != NULL, len_ms = 0;
@@ -1839,6 +1865,11 @@ static int player_play(struct media_job *job, int *began, int *ok)
         return EW_HERE;
     }
     if (!replyspk_player_ready(e, why, sizeof why)) { replyspk_outcome(e, "here", why); return EW_HERE; }
+    /* Sonos players watched (main.c starts the watcher when replies go to a Home Assistant player; this, when they
+     * were just set to): with one there, a clip's end is known and nothing needs fetching here to time the reply.
+     * Never waited for: a reply is not held back by a search */
+    sonos_start();
+    int sonos = sonos_players(0);
     pthread_mutex_lock(&core_lock);
     int act = actions_state();
     if (act < 0 && !probe_id) actions_probe();
@@ -1853,19 +1884,25 @@ static int player_play(struct media_job *job, int *began, int *ok)
         replyspk_outcome(e, "here", "Home Assistant does not run this Echo's actions: tick \"Allow the device to perform Home Assistant actions\" in its ESPHome options");
         return EW_HERE;
     }
-    if (whole) {
+    if (whole && !sonos) {
         pthread_mutex_unlock(&core_lock);
         if (fetch_length(job, &len_ms)) { replyspk_outcome(e, "here", "this Echo could not fetch it to time it"); return EW_HERE; }
         pthread_mutex_lock(&core_lock);
     }
     const char *data[] = { "entity_id", e, "media_content_id", job->url[1], "media_content_type", "music", NULL };
     const char *tmpl[] = { "announce", "{{ true }}", NULL };   /* a real bool: plain data arrives as strings */
-    long long t0 = now_ms(); int delay = replyspk_delay(-1);
+    long long t0 = now_ms(), s0 = sonos_now(); int delay = replyspk_delay(-1);
     unsigned id = ha_action("media_player.play_media", data, tmpl, NULL);
     int r = id ? ha_wait(id, delay, err, sizeof err) : 0;      /* refusals come at once; a player may answer only once done */
     pthread_mutex_unlock(&core_lock);
     if (!id) { replyspk_outcome(e, "here", "no Home Assistant link runs this Echo's actions"); return EW_HERE; }
     if (r == 0) { replyspk_outcome(e, "here", err[0] ? err : "Home Assistant refused it"); return EW_HERE; }
+    if (sonos) {
+        struct sonos_clip c;
+        if (sonos_find(s0, SONOS_FIND_MS, &c)) return sonos_follow(job, e, &c, began, ok);
+        fprintf(stderr, "reply speaker: no Sonos took %s's reply: timed by its length\n", e);
+        if (whole && fetch_length(job, &len_ms)) len_ms = 0;   /* (late: it may cut the player's own fetch short) */
+    }
     int waited = (int)(now_ms() - t0), fd = whole ? 0 : -1;
     pthread_mutex_lock(&core_lock); job->elsewhere = 1; job->lead_ms = delay > waited ? delay - waited : 0; pthread_mutex_unlock(&core_lock);
     if (whole) {                                        /* its length known: as much quiet */

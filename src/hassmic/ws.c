@@ -108,7 +108,8 @@ int ws_accept(struct ws *w, int fd, char *path, size_t pathsz)
     return 0;
 }
 
-static int connect_as(struct ws *w, const char *host, int port, const char *path, int secure, int verify, char *err, size_t cap)
+static int connect_as(struct ws *w, const char *host, int port, const char *path, int secure, int verify, const char *extra,
+                      char *err, size_t cap)
 {
     char ports[8], req[512], h[4096], key[32], want[64], got[64]; uint8_t nonce[16]; struct tls *t = NULL;
     snprintf(ports, sizeof ports, "%d", port);
@@ -122,8 +123,10 @@ static int connect_as(struct ws *w, const char *host, int port, const char *path
     ws_random(nonce, sizeof nonce); b64_encode(nonce, 16, key, 0, 1);
     int v6 = strchr(host, ':') != NULL;                         /* Host: [v6]:port */
     int n = snprintf(req, sizeof req, "GET %s HTTP/1.1\r\nHost: %s%s%s:%d\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-                     "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n", path, v6 ? "[" : "", host, v6 ? "]" : "", port, key);
+                     "Sec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n%s\r\n", path, v6 ? "[" : "", host, v6 ? "]" : "", port, key,
+                     extra ? extra : "");
     accept_key(key, want);
+    if (n < 0 || (size_t)n >= sizeof req) { if (err) snprintf(err, cap, "request too long"); tls_free(t); close(fd); return -1; }
     if (w_write_all(fd, t, req, n) < 0 || read_headers(fd, t, h, sizeof h) || !strstr(h, " 101") ||
         !header(h, "Sec-WebSocket-Accept", got, sizeof got) || strcmp(got, want)) {
         if (err) snprintf(err, cap, "%s:%d is no WebSocket server", host, port);
@@ -135,11 +138,17 @@ static int connect_as(struct ws *w, const char *host, int port, const char *path
     return 0;
 }
 
-int ws_connect(struct ws *w, const char *host, int port, const char *path) { return connect_as(w, host, port, path, 0, 0, NULL, 0); }
+int ws_connect(struct ws *w, const char *host, int port, const char *path) { return connect_as(w, host, port, path, 0, 0, NULL, NULL, 0); }
 
 int ws_connect_tls(struct ws *w, const char *host, int port, const char *path, int verify, char *err, size_t cap)
 {
-    return connect_as(w, host, port, path, 1, verify, err, cap);
+    return connect_as(w, host, port, path, 1, verify, NULL, err, cap);
+}
+
+int ws_connect_tls_hdr(struct ws *w, const char *host, int port, const char *path, int verify, const char *headers,
+                       char *err, size_t cap)
+{
+    return connect_as(w, host, port, path, 1, verify, headers, err, cap);
 }
 
 void ws_timeout(struct ws *w, int secs)

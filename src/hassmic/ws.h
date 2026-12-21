@@ -15,6 +15,9 @@ int  ws_accept(struct ws *w, int fd, char *path, size_t pathsz);           /* se
 int  ws_connect(struct ws *w, const char *host, int port, const char *path);
 /* the same over TLS (wss://; tls.c): VERIFY checks the server's certificate; ERR (may be NULL) says why it failed */
 int  ws_connect_tls(struct ws *w, const char *host, int port, const char *path, int verify, char *err, size_t cap);
+/* the same with HEADERS added to the request, each line ending in "\r\n" (a Sonos player's API key: sonos.c) */
+int  ws_connect_tls_hdr(struct ws *w, const char *host, int port, const char *path, int verify, const char *headers,
+                        char *err, size_t cap);
 /* the receive timeout of a client's connection: silence this long ends ws_recv (0) */
 void ws_timeout(struct ws *w, int secs);
 int  ws_send(struct ws *w, int opcode, const void *data, size_t len);

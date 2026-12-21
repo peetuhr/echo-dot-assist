@@ -99,6 +99,7 @@
 #include "statefile.h"
 #include "radio.h"
 #include "replyspk.h"
+#include "sonos.h"
 
 #define PIPELINE_TIMEOUT 30         /* seconds in LISTENING or THINKING before giving up */
 #define TTS_RATE         22050      /* assumed when audio-start carries no rate */
@@ -5209,6 +5210,10 @@ int main(int argc, char **argv)
      * either way (issue #239).  Both threads sleep on a condition until a call's media begins */
     if (call_start()) fprintf(stderr, "call: no playout thread, calls have no audio\n");
     replyspk_load();                    /* where replies play, whatever the network */
+    {   /* replies on a Home Assistant player: its Sonos players watched from now (sonos.h), not on the first reply */
+        struct rs_target t; replyspk_get(&t);
+        if (t.mode == RS_PLAYER || t.mode == RS_ROOM) sonos_start();
+    }
     if (reply_port && arb_running() && replyspk_start(reply_port)) fprintf(stderr, "reply speaker: other Echos' replies not taken here\n");
 
     pthread_t cap_t, play_t, ear_t;
