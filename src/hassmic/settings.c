@@ -17,6 +17,7 @@
 #include "ring.h"
 #include "ringlive.h"
 #include "ringstop.h"
+#include "replyspk.h"
 #include "screen.h"
 #include "sendspin.h"
 #include "sound.h"
@@ -237,7 +238,7 @@ static int colour_actual(void)
 
 /* ---------------------------------------------------------------- the table */
 
-enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, WAKE_CLIPS, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, STOP_CHECK, ANSWER_VOICE, MULTI_PRESS, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, SCR_MOTION_KEEP, SCR_MOTION_WAKE, ARB, ARB_RING, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
+enum id { WAKE_ENGINE, SPEECH_LANG, WAKE_ADAPT, WAKE_CLIPS, MIC_LEVEL, DENOISE, WAKE_SOUND, SOUND_TOUCH, SOUND_MICS_OFF, SOUND_MICS_ON, SOUND_VOLUME, SOUND_BT_ON, SOUND_BT_OFF, WAKE_SOUND_REMOVAL, MUTE, DND, TIMER_RING, TIMER_SOUND, TIMER_STOP_ANY, TIMER_STOP_OTHERS, STOP_ENDS, REPLY_ANNOUNCE, REPLY_DELAY, REPLY_ACCEPT, STOP_CHECK, ANSWER_VOICE, MULTI_PRESS, WAKE_IN_REQ, END_REQ, BT_ANNOUNCE, BT_LANG, LED_AUTO, LED_LEVEL, RING_ROT, BAND, MUSIC_PAGE, SCR_AUTO, SCR_LEVEL, SCR_ADJUST, SCR_COLOUR, SCREEN_TEXT, SCREEN_HOLD, SCREEN_TIMERS, SCR_SLEEP, SCR_CLOCK, SCR_MOTION_KEEP, SCR_MOTION_WAKE, ARB, ARB_RING, ARB_MODE, ARB_AUTO, ARB_WINDOW, ARB_OFFSET, SOUND, WHISPER, WAKE_EVENTS, PLUGINS, COMMUNITY, REQUEST_TEXT, RING_LIVE, WIFI_MOTION,
           WIFI_SENS, ULTRASOUND_MOTION, ULTRASOUND_RANGE, ULTRASOUND_SENS, WIFI_SIGNAL, AMBIENT_TEMP, AUDIO_JACK, LIGHT_SENSOR, BT_PROXY, BT_AUDIO, BT_RECONNECT, BT_SPEAKER, BT_OUT_DELAY, BT_OUT_AWAKE, BT_OUT_STAY, DROPIN, DROPIN_ANSWER, BT_CALLS, UPDATES, HTTPS_VERIFY, NTP_ON, WIFI_ROAM, KIOSK_NET, KIOSK_MIC, KIOSK_CAM, KIOSK_DLNA, RADIO, THREAD_ROLE, ZIGBEE_ROLE, THREAD_NAT64, THREAD_PD, THREAD_CSL, RADIO_PROGRAM, SS_UNPAIRED, EQ_BASS, EQ_MID, EQ_TREBLE, SPK_GAIN, DUCK, DUCK_OTHERS, VOLUME, VOL_SPLIT,
           ASSIST_LINK, ASSIST_LEVEL, ASSIST_OFFSET, SOUNDS_LINK, SOUNDS_LEVEL, SOUNDS_OFFSET, TIMER_LINK, TIMER_LEVEL, TIMER_OFFSET,
           CALL_LINK, CALL_LEVEL, CALL_OFFSET,
@@ -292,6 +293,12 @@ static const struct setting table[NSET] = {
      * this Echo's own wake word began.  No entity in Home Assistant (the page, an import, a preset set it): Home
      * Assistant may not grant itself what it lets it do (SECURITY.md) */
     [ANSWER_VOICE] = { "answer_by_voice", "Answer calls by voice", "Voice", NULL, S_BOOL, 0, 1, 1, 0 },
+    /* replyspk.c keeps them (where replies play is its own file, state/reply_speaker: a room's, never exported): Home
+     * Assistant's announcements go where the replies go; what a Home Assistant player takes to start (nothing says
+     * when it is done, so the run here waits the reply's length after it); this Echo plays other Echos' replies */
+    [REPLY_ANNOUNCE] = { "reply_speaker_announcements", "Announcements play there too", "Voice", NULL, S_BOOL, 0, 1, 1, 0 },
+    [REPLY_DELAY] = { "reply_speaker_delay", "Home Assistant player start time", "Voice", "ms", S_INT, 0, RS_DELAY_MAX, 1, 0 },
+    [REPLY_ACCEPT] = { "reply_from_others", "Play other Echos' replies", "Voice", NULL, S_BOOL, 0, 1, 1, 0 },
     /* main.c: the request's audio from the wake word on (replay_whole); not with Home Assistant's wake word */
     [WAKE_IN_REQ] = { "wake_word_in_request", "Wake word in the request", "Voice", NULL, S_BOOL, 0, 1, 1, 0 },
     /* micend.c, issue #66: ESPHome only (Wyoming has no end of audio here) */
@@ -491,6 +498,7 @@ static int present(enum id i)
     case DROPIN: case DROPIN_ANSWER: return dropin_running();
     case BT_CALLS: return ble_present() && hfp_present();
     case BT_NOTE_NAME: return ble_present();
+    case REPLY_ACCEPT: return replyspk_running();
     case SS_UNPAIRED: return core_sendspin_port != 0;
     case SPK_GAIN: return spkgain_present();
     case MULTI_PRESS: return !board.action_combo;               /* the Shows: no action key, the volume pair stands in */
@@ -603,6 +611,9 @@ int settings_get(const struct setting *s)
     case STOP_ENDS: return core_stop_ends_listening(-1);
     case STOP_CHECK: return core_stop_check(-1);
     case ANSWER_VOICE: return core_answer_by_voice(-1);
+    case REPLY_ANNOUNCE: return replyspk_announce(-1);
+    case REPLY_DELAY: return replyspk_delay(-1);
+    case REPLY_ACCEPT: return replyspk_accept(-1);
     case MULTI_PRESS: return buttons_multi_press(-1);
     case WAKE_IN_REQ: return core_wake_in_request(-1);
     case END_REQ: return core_end_of_request(-1);
@@ -712,6 +723,9 @@ static void put(enum id i, int v)
     case STOP_ENDS: core_stop_ends_listening(v); break;
     case STOP_CHECK: core_stop_check(v); break;
     case ANSWER_VOICE: core_answer_by_voice(v); break;
+    case REPLY_ANNOUNCE: replyspk_announce(v); break;
+    case REPLY_DELAY: replyspk_delay(v); break;
+    case REPLY_ACCEPT: replyspk_accept(v); break;
     case MULTI_PRESS: buttons_multi_press(v); break;
     case WAKE_IN_REQ: core_wake_in_request(v); break;
     case END_REQ: core_end_of_request(v); break;
@@ -884,7 +898,7 @@ static int settings_write(void)
             char own[64];
             if (!peek_in("config", table[i].name, NULL, own, sizeof own)) fprintf(s.f, "%s=%s\n", table[i].name, own);
             continue;
-        } else { if (!present(i)) continue; format(&table[i], v, sizeof v); }
+        } else { if (!present(i) && i != REPLY_ACCEPT) continue; format(&table[i], v, sizeof v); }     /* replyspk.c holds it either way */
         fprintf(s.f, "%s=%s\n", table[i].name, v);
     }
     if (statefile_commit(&s)) { fprintf(stderr, "settings: cannot write %s\n", p); return -1; }

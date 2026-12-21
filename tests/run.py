@@ -69,6 +69,7 @@ TESTS = [
     ("dropin", [PY, "tests/fake_ha_dropin.py"]),
     ("hfp", [PY, "tests/fake_hfp.py"]),
     ("bt-reconnect", [PY, "tests/fake_bt_reconnect.py"]),
+    ("reply-speaker", [PY, "tests/fake_ha_reply.py"]),
     ("unit", ["make", "-s", "-j4", "unit"]),
     ("mww", [PY, "tests/fake_web_mww.py"]),
     ("plugins", [PY, "tests/fake_plugins.py"]),
