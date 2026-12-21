@@ -1867,6 +1867,8 @@ static int sonos_follow(struct media_job *job, const char *e, const struct sonos
     return EW_DONE;
 }
 
+#define REPLY_PLAYER_VOLUME "50"    /* a reply on a Home Assistant player plays at this, 0-100 */
+
 static int player_play(struct media_job *job, int *began, int *ok)
 {
     char e[RS_ENTITY_MAX], why[200], err[200] = ""; int whole = strstr(job->url[1], "/ffmpeg_proxy/") != NULL, len_ms = 0;
@@ -1904,7 +1906,10 @@ static int player_play(struct media_job *job, int *began, int *ok)
         pthread_mutex_lock(&core_lock);
     }
     const char *data[] = { "entity_id", e, "media_content_id", job->url[1], "media_content_type", "music", NULL };
-    const char *tmpl[] = { "announce", "{{ true }}", NULL };   /* a real bool: plain data arrives as strings */
+    /* a real bool and a real dict: plain data arrives as strings.  The volume is the announcement's own (a Sonos audio
+     * clip's), so the player's stays as it is: without it a reply plays at whatever the player was left at, on a
+     * soundbar the TV's volume */
+    const char *tmpl[] = { "announce", "{{ true }}", "extra", "{{ {'volume': " REPLY_PLAYER_VOLUME "} }}", NULL };
     long long t0 = now_ms(), s0 = sonos_now(); int delay = replyspk_delay(-1);
     unsigned id = ha_action("media_player.play_media", data, tmpl, NULL);
     int r = id ? ha_wait(id, delay, err, sizeof err) : 0;      /* refusals come at once; a player may answer only once done */

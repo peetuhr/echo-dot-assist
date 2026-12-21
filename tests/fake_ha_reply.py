@@ -334,7 +334,7 @@ async def main(bath, kitchen, hall):
     await asyncio.wait_for(bath.started.wait(), 10); follow = bath.starts[-1]
     pm = [c for c in bath.calls[ncall:] if c[1] == "media_player.play_media"]
     check(len(pm) == 1 and pm[0][2] == {"entity_id": "media_player.bath_sonos", "media_content_id": url(2), "media_content_type": "music"}
-          and pm[0][3] == {"announce": "{{ true }}"}, f"play_media as an announcement on the player: {pm}")
+          and pm[0][3] == {"announce": "{{ true }}", "extra": "{{ {'volume': 50} }}"}, f"play_media as an announcement on the player, at volume 50: {pm}")
     check(bath.played() == b0, f"nothing of it here: {bath.played() - b0} bytes")
     check(2.3 <= follow - t <= 3.3, f"the follow-up after the reply's 2 s and the player's 0.5 s start: {follow - t:.2f} s")
     bath.end_run(); await asyncio.sleep(0.5)
